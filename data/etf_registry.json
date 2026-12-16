@@ -17,7 +17,7 @@
   "market": "tw",
   "name": "主動摩根台灣鑫收",
   "status": "active",
-  "tw_weight": 93.2
+  "tw_weight": 92.53
  },
  "00402A": {
   "adapter": "allianz",
@@ -36,7 +36,7 @@
   "market": "tw",
   "name": "主動統一升級50",
   "status": "active",
-  "tw_weight": 79.77
+  "tw_weight": 79.15
  },
  "00404A": {
   "adapter": "ab",
@@ -46,7 +46,7 @@
   "market": "tw",
   "name": "主動聯博動能50",
   "status": "active",
-  "tw_weight": 87.03
+  "tw_weight": 90.7
  },
  "00405A": {
   "adapter": "fubon",
@@ -56,7 +56,7 @@
   "market": "tw",
   "name": "主動富邦台灣龍耀",
   "status": "active",
-  "tw_weight": 80.8
+  "tw_weight": 81.64
  },
  "00406A": {
   "adapter": "ctbc",
@@ -66,7 +66,7 @@
   "market": "tw",
   "name": "主動中信台灣收益",
   "status": "active",
-  "tw_weight": 78.83
+  "tw_weight": 78.74
  },
  "00407A": {
   "adapter": "kgi",
@@ -76,7 +76,7 @@
   "market": "tw",
   "name": "主動凱基台灣",
   "status": "active",
-  "tw_weight": 93.83
+  "tw_weight": 95.17
  },
  "00408A": {
   "adapter": "firstsec",
@@ -87,7 +87,7 @@
   "name": "主動第一金優股息",
   "source_id": "183",
   "status": "active",
-  "tw_weight": 79.64
+  "tw_weight": 83.58
  },
  "00409A": {
   "adapter": "fuhhwa",
@@ -106,7 +106,7 @@
   "market": "tw",
   "name": "主動永豐科技趨勢",
   "status": "active",
-  "tw_weight": 81.63
+  "tw_weight": 82.34
  },
  "00412A": {
   "adapter": "allianz",
@@ -126,7 +126,7 @@
   "market": "tw",
   "name": "主動玉山關鍵科技",
   "status": "active",
-  "tw_weight": 94.23
+  "tw_weight": 93.05
  },
  "00415A": {
   "adapter": "capital",
@@ -136,7 +136,7 @@
   "market": "tw",
   "name": "主動群益核心50",
   "status": "active",
-  "tw_weight": 95.52
+  "tw_weight": 95.72
  },
  "00416A": {
   "adapter": "taishin",
@@ -146,7 +146,7 @@
   "market": "tw",
   "name": "主動台新臺灣中小",
   "status": "active",
-  "tw_weight": 92.12
+  "tw_weight": 89.14
  },
  "00418A": {
   "adapter": "fuhhwa",
@@ -156,7 +156,7 @@
   "market": "tw",
   "name": "主動復華台灣新星",
   "status": "active",
-  "tw_weight": 94.94
+  "tw_weight": 94.67
  },
  "00419A": {
   "adapter": "",
@@ -232,7 +232,7 @@
   "market": "tw",
   "name": "主動統一台股增長",
   "status": "active",
-  "tw_weight": 92.24
+  "tw_weight": 93.25
  },
  "00982A": {
   "adapter": "capital",
@@ -242,7 +242,7 @@
   "market": "tw",
   "name": "主動群益台灣強棒",
   "status": "active",
-  "tw_weight": 97.65
+  "tw_weight": 96.43
  },
  "00983A": {
   "adapter": "ctbc",
@@ -291,7 +291,7 @@
   "market": "tw",
   "name": "主動台新優勢成長",
   "status": "active",
-  "tw_weight": 87.52
+  "tw_weight": 82.83
  },
  "00988A": {
   "adapter": "president",
@@ -330,7 +330,7 @@
   "market": "tw",
   "name": "主動復華未來50",
   "status": "active",
-  "tw_weight": 95.49
+  "tw_weight": 96.61
  },
  "00992A": {
   "adapter": "capital",
@@ -340,7 +340,7 @@
   "market": "tw",
   "name": "主動群益科技創新",
   "status": "active",
-  "tw_weight": 97.29
+  "tw_weight": 94.16
  },
  "00993A": {
   "adapter": "allianz",
@@ -361,7 +361,7 @@
   "name": "主動第一金台股優",
   "source_id": "182",
   "status": "active",
-  "tw_weight": 86.16
+  "tw_weight": 88.98
  },
  "00995A": {
   "adapter": "ctbc",
@@ -371,7 +371,7 @@
   "market": "tw",
   "name": "主動中信台灣卓越",
   "status": "active",
-  "tw_weight": 93.64
+  "tw_weight": 92.77
  },
  "00996A": {
   "adapter": "megafunds",
