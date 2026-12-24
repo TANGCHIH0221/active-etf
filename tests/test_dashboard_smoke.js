@@ -14,10 +14,11 @@ class Element {
   addEventListener(n,fn){this.listeners[n]=fn;}
   setAttribute(){}
   scrollIntoView(){}
+  focus(){}
   click(){if(this.onclick)this.onclick({target:this});}
 }
 
-function boot(fetchImpl){
+function boot(fetchImpl,hash=''){
   const env={elements:new Map(),groups:{},blobs:[],fetchCalls:[]};
   for(const m of html.matchAll(/id="([^"]+)"/g))env.elements.set(m[1],new Element(env,m[1]));
   env.groups['nav button']=Array.from({length:4},()=>new Element(env));
@@ -25,7 +26,7 @@ function boot(fetchImpl){
   env.groups['#typeChips .chip']=['ADD','INCREASE','DECREASE','REMOVE'].map(t=>{const e=new Element(env);e.dataset.t=t;return e;});
   const doc={getElementById:id=>env.elements.get(id)||null,querySelector:s=>s.startsWith('#')?env.elements.get(s.slice(1))||null:null,
     querySelectorAll:s=>env.groups[s]||[],createElement:()=>new Element(env)};
-  const ctx={document:doc,console,Date,Set,Map,Blob,Promise,Error,
+  const ctx={document:doc,location:{hash},console,Date,Set,Map,Blob,Promise,Error,
     URL:{createObjectURL:b=>{env.blobs.push(b);return 'blob:test';},revokeObjectURL(){}},setTimeout:fn=>fn(),
     fetch:url=>{env.fetchCalls.push(url);return String(url).includes('stock_trends.json')?fetchImpl(url):Promise.reject(new Error('offline unit test'));}};
   ctx.window=ctx;ctx.globalThis=ctx;vm.createContext(ctx);
@@ -43,7 +44,12 @@ const okFetch=()=>Promise.resolve({ok:true,status:200,json:()=>Promise.resolve(J
 
   // ── 正常載入 ──
   const env=boot(okFetch),{ctx,$}=env;
-  assert.equal(env.fetchCalls.filter(u=>String(u).includes('stock_trends.json')).length,1,'trend file fetched exactly once');
+  const trendCalls=()=>env.fetchCalls.filter(u=>String(u).includes('stock_trends.json')).length;
+  assert.equal(trendCalls(),0,'trend file (15 MB) must not load until a trend tab is opened');
+  env.groups['nav button'][1].onclick();
+  assert.equal(trendCalls(),0,'ETF tab does not need trends');
+  env.groups['nav button'][3].onclick();env.groups['nav button'][2].onclick();
+  assert.equal(trendCalls(),1,'trend file fetched exactly once');
   assert($('trendEmpty').textContent.includes('載入中'),'placeholder before data arrives');
   await ctx.ETFTrends.ready;
   assert.equal(ctx.ETFTrends.settled,true);
@@ -85,8 +91,15 @@ const okFetch=()=>Promise.resolve({ok:true,status:200,json:()=>Promise.resolve(J
   release();await env2.ctx.ETFTrends.ready;
   assert(env2.$('trendStockName').textContent.includes('2454'),'queued openStock applied after load');
 
+  // ── 網址直達個股 ──
+  const env4=boot(okFetch,'#stock=2454');
+  await env4.ctx.ETFTrends.ready;
+  assert(env4.$('trendStockName').textContent.includes('2454'),'deep link opens the stock');
+  assert.equal(env4.groups.section[2].style.display,'');
+
   // ── 載入失敗:顯示錯誤,不留在「載入中」 ──
   const env3=boot(()=>Promise.resolve({ok:false,status:404,json:()=>Promise.reject(new Error('no body'))}));
+  env3.ctx.ETFTrends.load();
   const r3=await env3.ctx.ETFTrends.ready;
   assert.equal(r3,null);assert.equal(env3.ctx.ETFTrends.settled,true);
   assert(env3.$('trendEmpty').textContent.includes('載入失敗'));

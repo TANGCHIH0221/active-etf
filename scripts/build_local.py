@@ -15,8 +15,14 @@ from adapters.base import Holding
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def derived_outputs(root, active, registry, extra_docs=()):
-    raw = trends.build_trends(root / 'data/history', registry, extra_docs=extra_docs)
+def load_names(root):
+    path = Path(root) / 'data/stock_names.json'
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def derived_outputs(root, active, registry, extra_docs=(), names=None):
+    names = load_names(root) if names is None else names
+    raw = trends.build_trends(root / 'data/history', registry, extra_docs=extra_docs, names=names)
     packed = trends.pack_trends(raw)
     text = json.dumps(packed, ensure_ascii=False, separators=(',', ':'), allow_nan=False) + '\n'
     active['trend_build_id'] = hashlib.sha256(text.encode()).hexdigest()[:16]
@@ -44,9 +50,9 @@ def rebuild(root=ROOT):
                 px[code] = entry['close']
                 dates[code] = entry.get('quote_date')  # Never invent a legacy quote date.
     qm = quotes.QuoteMap(px, dates)
-    fundamental = ud.build_fundamentals(results, qm)
+    fundamental = ud.build_fundamentals(results, qm, previous=old)
     active = outputs.build_active_json(latest['date'], reg, results, fundamental,
-                                       old.get('crosslinks', {}), qm)
+                                       old.get('crosslinks', {}), qm, names=load_names(root), previous=old)
     active['quote_failures'] = old.get('quote_failures', [])
     raw, text, html = derived_outputs(root, active, reg)
     audit = {'source_head': '0b9643d', 'method': trends.VERSION,

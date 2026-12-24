@@ -95,9 +95,16 @@ class TrendsTests(unittest.TestCase):
         self.assertEqual(len(d['windows']['5']['dates']),5)
 
     def test_calendar_outside_coverage_is_not_trading_days(self):
-        self.put('2027-01-04');self.put('2027-01-05')
+        self.put('2031-01-06');self.put('2031-01-07')
         d=self.build();self.assertFalse(d['calendar']['verified'])
         self.assertEqual(d['calendar']['label'],'觀測日')
+
+    def test_window_ends_on_day_most_etfs_have_published(self):
+        self.reg={e:{'market':'tw','status':'active'} for e in 'ABCDE'}
+        for day in ('2026-09-29','2026-09-30','2026-10-01'):
+            for e in ('ABCDE' if day!='2026-10-01' else 'A'):self.put(day,etf=e)
+        w=self.build()['windows']['all']
+        self.assertEqual((w['to_date'],w['cohort_etfs']),('2026-09-30',list('ABCDE')))
 
     def test_packed_intervals_roundtrip(self):
         import trends

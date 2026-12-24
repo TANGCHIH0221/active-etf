@@ -14,22 +14,25 @@
 本機手動請走 scripts/run_local.sh(會先 pull + 跑測試)。
 """
 import argparse
+import datetime
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import backfill
 import crosslinks as crosslinks_mod
 import outputs
 import quotes as quotes_mod
 import registry as registry_mod
 import render_html
+import trading_calendar
 from adapters import base
 from adapters import (ab, allianz, capital, cathay,  # noqa: F401 註冊 ADAPTERS
                       ctbc, esun, firstsec, fubon, fuhhwa, jpmorgan,
-                      kgi, megafunds, nomura, president, sinopac,
-                      taishin)
+                      kgi, megafunds, nomura, president, schroders,
+                      sinopac, taishin)
 from diffengine import compute_events
 from trading_calendar import adjacent, valid_date
 
@@ -42,7 +45,12 @@ PERF_STATS = DATA / "perf_stats.json"
 ACTIVE_JSON = ROOT / "active.json"
 INDEX_HTML = ROOT / "index.html"
 
-TWSE_ALL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
+
+OPENAPI = "https://openapi.twse.com.tw/v1/"
+TWSE_ALL = OPENAPI + "exchangeReport/STOCK_DAY_ALL"
+ETF_INFO = OPENAPI + "opendata/t187ap47_L"
+HOLIDAYS = OPENAPI + "holidaySchedule/holidaySchedule"
+TRADED_DAYS = OPENAPI + "exchangeReport/FMTQIK"
 
 # active.json 的 schema 版本。新增欄位採「相加不改名」,既有 key 語意不變,
 # 下游(個人績效儀表板 dashlib/related.py)不需同步改版即可繼續運作。
@@ -53,10 +61,40 @@ def log(msg):
     print(msg, flush=True)
 
 
+def refresh_calendar():
+    """以證交所公開資料更新交易日曆:年度休市表(跨年自動延伸)與臨時休市。
+
+    兩個來源都只是補強,抓不到就沿用既有日曆,不影響當日更新。
+    """
+    current = trading_calendar.load_calendar()
+    updated = current
+    try:
+        updated = trading_calendar.extend_from_schedule(updated, base.get(HOLIDAYS).json())
+    except Exception as e:
+        log("⚠️ 年度休市表抓取失敗,沿用既有日曆:{}".format(str(e)[:120]))
+    try:
+        traded = [trading_calendar._iso(r["Date"]) for r in base.get(TRADED_DAYS).json()]
+        updated = trading_calendar.close_untraded(updated, traded)
+    except Exception as e:
+        log("⚠️ 當月成交日抓取失敗,不判斷臨時休市:{}".format(str(e)[:120]))
+    if updated is not current:
+        log("交易日曆已更新:涵蓋至 {}".format(updated["coverage_end"]))
+        trading_calendar.use_calendar(updated)
+    left = (datetime.date.fromisoformat(updated["coverage_end"]) - base.taipei_today()).days
+    if left < 14:
+        log("⚠️ 交易日曆只涵蓋到 {},之後趨勢與共識將無法判定".format(updated["coverage_end"]))
+    return updated
+
+
 def fetch_registry():
     rows = base.get(TWSE_ALL).json()
     detected = registry_mod.detect_etfs(rows)
     reg = registry_mod.load_and_update(REGISTRY_PATH, detected)
+    try:
+        registry_mod.apply_official_markets(
+            reg, registry_mod.official_markets(base.get(ETF_INFO).json()))
+    except Exception as e:
+        log("⚠️ 官方 ETF 分類抓取失敗,暫用名稱判斷:{}".format(str(e)[:120]))
     log("偵測 ETF {} 檔(台股型 {} 檔)".format(
         len(detected), sum(1 for e in detected if e["market"] == "tw")))
     unsupported = sorted(c for c, r in reg.items()
@@ -174,12 +212,16 @@ def compute_all_events(results, prev_snapshot):
     log("異動事件合計 {} 筆".format(total))
 
 
-def build_fundamentals(results, etf_quotes, quote_date=None):
+def build_fundamentals(results, etf_quotes, quote_date=None, previous=None):
     """meta + ETF 市價 → 折溢價。**只在 NAV 日與收盤價日相同時才算折溢價。**
 
     舊版把 quote_date 丟掉,於是舊 NAV 配最新收盤價仍會產生精確到小數兩位的
     數字。實例:00980A 持股日 09-07、NAV 25.18,配 09-08 的 close 24.83 顯示
     −1.39%——那不是同日折溢價,卻長得像。日期不一致時寧可留白並說明原因。
+
+    收盤價比 NAV 新一天是常態(行情傍晚更新、NAV 晚上才公布)。此時若上一版
+    (previous = 舊 active.json)留有 NAV 當日的收盤價或已算好的同一筆折溢價,
+    就沿用並以 premium_date 標明日期。
 
     nav_date 若 adapter 沒給,以持股基準日為準:各投信的 PCF 是同一份文件
     同時公告 NAV 與持股,兩者基準日相同。
@@ -196,15 +238,25 @@ def build_fundamentals(results, etf_quotes, quote_date=None):
         meta["quote_date"] = qd
         meta["premium_pct"] = None
         meta["premium_note"] = None
+        meta["premium_date"] = None
+        old = ((previous or {}).get("etfs") or {}).get(code) or {}
         if not (close and nav):
             pass
         elif not qd or not nav_date:
             meta["premium_note"] = "NAV 或行情日期未知,不計折溢價"
+        elif qd != nav_date and old.get("quote_date") == nav_date and old.get("close"):
+            meta["premium_pct"] = round((old["close"] - nav) / nav * 100, 2)
+            meta["premium_date"] = nav_date
+        elif (qd != nav_date and old.get("premium_pct") is not None
+              and old.get("premium_date") == nav_date and old.get("nav") == nav):
+            meta["premium_pct"] = old["premium_pct"]
+            meta["premium_date"] = nav_date
         elif qd != nav_date:
             meta["premium_note"] = "NAV {} 與收盤價 {} 非同日,不計折溢價".format(
                 nav_date, qd)
         else:
             meta["premium_pct"] = round((close - nav) / nav * 100, 2)
+            meta["premium_date"] = nav_date
         out[code] = meta
     return out
 
@@ -214,6 +266,11 @@ def main():
     ap.add_argument("--force", action="store_true", help="略過持股檔數驟降檢查(不略過日期防倒退)")
     args = ap.parse_args()
 
+    # 一律由 HISTORY 推導,測試換掉 HISTORY 時才不會寫進真正的 data/
+    data_dir = HISTORY.parent
+    names_path = data_dir / "stock_names.json"
+    tries_path = data_dir / "backfill_tries.json"
+    calendar = refresh_calendar()
     reg = fetch_registry()
     log("抓取持股:")
     results = fetch_all_holdings(reg)
@@ -243,7 +300,8 @@ def main():
     if demoted:
         log("依實際持股改判為海外型(不列入台股型統計):{}".format(
             ", ".join("{} 台股僅{:.0f}%".format(c, tw_weights[c]) for c in demoted)))
-    prev_snapshot = outputs.load_baselines(HISTORY, results)
+    filled, tries = backfill.run(HISTORY, reg, tries_path, log)
+    prev_snapshot = outputs.load_baselines(HISTORY, results, filled)
     compute_all_events(results, prev_snapshot)
 
     quote_date, all_quotes, quote_failed = quotes_mod.fetch_all()
@@ -252,22 +310,29 @@ def main():
         "(來源失敗:{})".format("、".join(quote_failed)) if quote_failed else ""))
     if not hasattr(all_quotes, "dates"):
         all_quotes = quotes_mod.QuoteMap(all_quotes, {c: quote_date for c in all_quotes})
-    fundamentals = build_fundamentals(results, all_quotes, quote_date)
+    old_active = json.loads(ACTIVE_JSON.read_text()) if ACTIVE_JSON.exists() else {}
+    fundamentals = build_fundamentals(results, all_quotes, quote_date, old_active)
     links = crosslinks_mod.fetch_crosslinks()
     log("交叉連結:處置中 {} 檔、研究筆記 {} 篇".format(
         len(links["dispo"]), len(links["notes"])))
 
+    from build_local import derived_outputs, load_names
+    names = load_names(data_dir.parent)
+    held = {h.code for r in results.values() for h in r.get("holdings") or []}
+    names.update({c: n for c, n in getattr(all_quotes, "names", {}).items()
+                  if c in held or c in names})
     active = outputs.build_active_json(data_date, reg, results, fundamentals, links,
-                                       quotes=all_quotes)
+                                       quotes=all_quotes, names=names, previous=old_active)
     active['schema_version'] = SCHEMA_VERSION
     active['quote_failures'] = quote_failed
-    from build_local import derived_outputs
     doc = outputs.snapshot_document(data_date, results)
     dest = outputs.snapshot_destination(HISTORY, doc)
     # Current observation participates before writing, with monotone revision priority.
-    observation = [(str(dest.relative_to(HISTORY)), doc)] if dest else []
+    observation = [(str(p.relative_to(HISTORY)), d) for p, d in filled]
+    if dest:
+        observation.append((str(dest.relative_to(HISTORY)), doc))
     trend_root = HISTORY.parent.parent
-    _, trend_text, html = derived_outputs(trend_root, active, reg, observation)
+    _, trend_text, html = derived_outputs(trend_root, active, reg, observation, names)
     perf = json.loads(PERF_STATS.read_text()) if PERF_STATS.exists() else {'events': []}
     bundle = {
         REGISTRY_PATH: outputs.json_text(reg),
@@ -275,8 +340,14 @@ def main():
         ACTIVE_JSON: outputs.json_text(active), INDEX_HTML: html,
         HISTORY.parent / 'stock_trends.json': trend_text,
     }
+    for path, filled_doc in filled:
+        bundle[path] = outputs.json_text(filled_doc)
     if dest:
         bundle[dest] = outputs.json_text(doc)
+    bundle[names_path] = outputs.json_text(names)
+    if tries or tries_path.exists():
+        bundle[tries_path] = outputs.json_text(tries)
+    bundle[data_dir / "trading_calendar.json"] = outputs.json_text(calendar)
     # Counts/manifest is the last-written success marker.
     bundle[LAST_COUNTS] = outputs.json_text({'data_date': data_date, 'counts': counts,
         'fingerprint': outputs.results_fingerprint(results), 'build_id': active['build_id']})

@@ -16,8 +16,8 @@
 import datetime
 import json
 
-from .base import (ADAPTERS, AdapterError, Holding, post, to_num,
-                   validate_holdings)
+from .base import (ADAPTERS, DATED, AdapterError, Holding, post, probe_days,
+                   to_num, validate_holdings)
 
 AUTH = "https://www.ctbcinvestments.com.tw/API/home/AuthToken"
 ETFLIST = "https://www.ctbcinvestments.com.tw/API/etf/ETFList"
@@ -71,24 +71,30 @@ def parse_holding(d, etf_code):
     return data_date, validate_holdings(holdings, etf_code), meta
 
 
-def fetch_holdings(etf):
+def _query(code, day):
+    """以持股日查詢;非交易日或尚未上傳回三個 None。"""
     global _fund_map
-    code = etf["code"]
     tk = _get_token()
     if _fund_map is None:
         _fund_map = parse_etflist(_decode(post(ETFLIST, params={"token": tk}, json={})))
     if code not in _fund_map:
         raise AdapterError("ctbc: {} 不在 ETFList".format(code))
-    fid = _fund_map[code]
-    day = datetime.date.today()
-    for back in range(8):
-        q = (day - datetime.timedelta(days=back)).strftime("%Y/%m/%d")
-        d = _decode(post(HOLDING, params={"token": tk},
-                         json={"FID": fid, "StartDate": q}))
-        data_date, holdings, meta = parse_holding(d, code)
-        if holdings:
-            return data_date, holdings, meta
-    raise AdapterError("ctbc: {} 連續 8 日無持股資料".format(code))
+    d = _decode(post(HOLDING, params={"token": tk},
+                     json={"FID": _fund_map[code], "StartDate": day.strftime("%Y/%m/%d")}))
+    return parse_holding(d, code)
+
+
+def fetch_holdings(etf):
+    for day in probe_days():
+        found = _query(etf["code"], day)
+        if found[1]:
+            return found
+    raise AdapterError("ctbc: {} 連續 8 個交易日無持股資料".format(etf["code"]))
+
+
+def fetch_on(etf, date):
+    return _query(etf["code"], datetime.date.fromisoformat(date))
 
 
 ADAPTERS["ctbc"] = fetch_holdings
+DATED["ctbc"] = fetch_on

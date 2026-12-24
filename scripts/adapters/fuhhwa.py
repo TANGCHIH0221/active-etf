@@ -11,8 +11,8 @@
 """
 import datetime
 
-from .base import (ADAPTERS, AdapterError, Holding, get, to_num,
-                   validate_holdings)
+from .base import (ADAPTERS, DATED, AdapterError, Holding, get, probe_days,
+                   to_num, validate_holdings)
 
 FUNDLIST = "https://www.fhtrust.com.tw/api/fundList?ec001=3"
 ASSETS = "https://www.fhtrust.com.tw/api/assets"
@@ -49,22 +49,29 @@ def parse_assets(d, etf_code):
     return data_date, validate_holdings(holdings, etf_code), meta
 
 
-def fetch_holdings(etf):
+def _query(code, day):
+    """以持股日查詢;非交易日或尚未上傳回三個 None。"""
     global _fund_map
-    code = etf["code"]
     if _fund_map is None:
         _fund_map = parse_fund_map(get(FUNDLIST).json())
     if code not in _fund_map:
         raise AdapterError("fuhhwa: {} 不在 fundList".format(code))
-    fund_id = _fund_map[code]
-    day = datetime.date.today()
-    for back in range(8):
-        q = (day - datetime.timedelta(days=back)).strftime("%Y/%m/%d")
-        d = get(ASSETS, params={"fundID": fund_id, "qDate": q}).json()
-        data_date, holdings, meta = parse_assets(d, code)
-        if holdings:
-            return data_date, holdings, meta
-    raise AdapterError("fuhhwa: {} 連續 8 日無持股資料".format(code))
+    d = get(ASSETS, params={"fundID": _fund_map[code],
+                            "qDate": day.strftime("%Y/%m/%d")}).json()
+    return parse_assets(d, code)
+
+
+def fetch_holdings(etf):
+    for day in probe_days():
+        found = _query(etf["code"], day)
+        if found[1]:
+            return found
+    raise AdapterError("fuhhwa: {} 連續 8 個交易日無持股資料".format(etf["code"]))
+
+
+def fetch_on(etf, date):
+    return _query(etf["code"], datetime.date.fromisoformat(date))
 
 
 ADAPTERS["fuhhwa"] = fetch_holdings
+DATED["fuhhwa"] = fetch_on

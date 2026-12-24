@@ -10,8 +10,10 @@
     列出基金淨資產價值、已發行受益權單位總數、每受益權單位淨資產價值。
 
 **locale 與 date 兩個參數都是必填**,少任何一個都回 500(而且錯誤訊息是內部代理
-的 404,看起來像端點不存在,其實只是參數不全)。date 是公告日,無法離線推算,
-故由今天往前逐日試(最多 7 天);m12 的公告日是「次一營業日」,所以往後試。
+的 404,看起來像端點不存在,其實只是參數不全)。兩種檔的 date 語意不同:
+- holding_pcf 的 date 是**持股基準日 T**(金額÷股數 == T 日收盤價,2026-12-24 查證)。
+- m12_pcf 的 date 是**公告日 T+1**,內容是 T 日淨值。所以 T 日持股要配次一交易日的 m12;
+  拿同一個日期去查會配到前一天的淨值(00401A 曾因此把 -0.19% 算成 -3.45%)。
 
 ISIN 與聯博同樣由代號算出(見 ab.isin_for),摩根的產品頁網址結尾也正是 ISIN。
 
@@ -23,9 +25,11 @@ import io
 import re
 import zipfile
 
+from trading_calendar import next_session, recent_sessions
+
 from .ab import isin_for
-from .base import (ADAPTERS, AdapterError, Holding, get, to_num,
-                   validate_holdings)
+from .base import (ADAPTERS, DATED, AdapterError, Holding, get, taipei_today,
+                   to_num, validate_holdings)
 
 EXCEL = "https://am.jpmorgan.com/FundsMarketingHandler/excel"
 UA_REFERER = "https://am.jpmorgan.com/tw/zh/asset-management/twetf/"
@@ -118,33 +122,32 @@ def _download(isin, kind, date):
     return r.content
 
 
+def _meta_for(isin, date):
+    """T 日淨值 = 次一交易日公告的 m12。尚未公告就留白,不拿前一天的淨值頂替。"""
+    day = next_session(datetime.date.fromisoformat(date)).isoformat()
+    try:
+        return parse_meta_xlsx(read_xlsx(_download(isin, "m12_pcf", day)))
+    except AdapterError:
+        return None
+
+
+def fetch_on(etf, date):
+    isin = isin_for(etf["code"])
+    try:
+        sheets = read_xlsx(_download(isin, "holding_pcf", date))
+    except AdapterError:
+        return None, None, None  # 查無此日回 404
+    data_date, holdings = parse_holdings_xlsx(sheets, etf["code"])
+    return data_date, holdings, _meta_for(isin, data_date)
+
+
 def fetch_holdings(etf):
-    code = etf["code"]
-    isin = isin_for(code)
-    today = datetime.date.today()
-
-    holdings = data_date = None
-    for back in range(8):  # 公告日無法離線推算,由今天往前試
-        d = (today - datetime.timedelta(days=back)).strftime("%Y-%m-%d")
-        try:
-            data_date, holdings = parse_holdings_xlsx(
-                read_xlsx(_download(isin, "holding_pcf", d)), code)
-            break
-        except AdapterError:
-            continue
-    if not holdings:
-        raise AdapterError("jpmorgan: {} 連續 8 日取不到 holding_pcf".format(code))
-
-    meta = None
-    for fwd in range(6):  # m12 公告的是次一營業日,往後試
-        d = (today + datetime.timedelta(days=fwd)).strftime("%Y-%m-%d")
-        try:
-            meta = parse_meta_xlsx(read_xlsx(_download(isin, "m12_pcf", d)))
-            if meta.get("scale"):
-                break
-        except AdapterError:
-            continue
-    return data_date, holdings, meta
+    for day in recent_sessions(taipei_today(), 8):
+        found = fetch_on(etf, day.isoformat())
+        if found[1]:
+            return found
+    raise AdapterError("jpmorgan: {} 連續 8 個交易日取不到 holding_pcf".format(etf["code"]))
 
 
 ADAPTERS["jpmorgan"] = fetch_holdings
+DATED["jpmorgan"] = fetch_on

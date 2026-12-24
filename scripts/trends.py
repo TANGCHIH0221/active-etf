@@ -153,9 +153,30 @@ def _aggregate(stock, cohort, dates, records, intervals_by_pair):
         'contributions': contributions}
 
 
-def build_trends(history_dir, registry, calendar=None, extra_docs=()):
+# 視窗端點要有至少這個比例的 ETF 有資料。各投信公布時間不同,盤後先公布的幾家會把
+# 最新批次日往前推;若直接以批次日收尾,其餘 ETF 全因「缺最後一天」被排除,
+# 樣本從二十多檔掉到五檔。
+COVERAGE_MIN = 0.8
+
+
+def covered_range(dates, records, etfs):
+    """裁掉頭尾只有少數 ETF 有資料的日期;中間缺口不動(仍是未知)。"""
+    count = {d: sum((e, d) in records for e in etfs) for d in dates}
+
+    def trim(days):
+        peak = max([count[d] for d in days[:5]] or [0])
+        if peak < 5:  # 檔數太少時比例沒有意義
+            return days
+        while len(days) > 1 and 0 < count[days[0]] < COVERAGE_MIN * peak:
+            days = days[1:]
+        return days
+    return trim(trim(dates)[::-1])[::-1]
+
+
+def build_trends(history_dir, registry, calendar=None, extra_docs=(), names=None):
     calendar = calendar or load_calendar()
     records, stocks, batches, conflicts, excluded = canonical_history(history_dir, registry, extra_docs)
+    stocks = {code: {**info, 'name': (names or {}).get(code, info['name'])} for code, info in stocks.items()}
     if not batches:
         return {'schema_version': 1, 'stocks': {}, 'windows': {}, 'intervals': [], 'quality': {}, 'calendar': {}}
     start, end = min(batches), max(batches)
@@ -174,6 +195,7 @@ def build_trends(history_dir, registry, calendar=None, extra_docs=()):
     pairs = defaultdict(dict)
     for row in intervals:
         pairs[(row['etf'], row['from_date'], row['to_date'])][row['stock']] = row
+    dates = covered_range(dates, records, etfs)
     windows = {}
     for key in ('5', '20', '60', 'all'):
         n = len(dates)-1 if key == 'all' else int(key)

@@ -1,26 +1,46 @@
 {
-  "schema_version": 1,
-  "coverage_start": "2026-08-01",
-  "coverage_end": "2026-12-31",
-  "verified_on": "2026-10-29",
-  "source": "https://wwwc.twse.com.tw/zh/trading/holiday.html",
-  "corroborating_source": "https://www.tpex.org.tw/storage/eb_data/11509/11503027221.html",
-  "note": "TWSE 115 年例行休市表；臨時休市需補入 closed_dates，不以缺快照自動推定休市。未涵蓋的年度降級為觀測日。",
-  "closed_dates": [
-    "2026-09-25",
-    "2026-09-28",
-    "2026-10-09",
-    "2026-10-23",
-    "2026-10-26",
-    "2026-12-25"
-  ],
-  "open_dates": [],
-  "exceptional_closures": [
-    {
-      "date": "2026-10-23",
-      "reason": "薔琵颱風：集中交易市場全日休市",
-      "source": "https://investoredu.twse.com.tw/FileSystem/FileUpload/c91c7dff-afb0-42cc-9949-9f072bece31d.pdf",
-      "announced_on": "2026-10-22"
-    }
-  ]
+ "closed_dates": [
+  "2026-09-25",
+  "2026-09-28",
+  "2026-10-09",
+  "2026-10-23",
+  "2026-10-26",
+  "2026-12-25",
+  "2027-01-01",
+  "2027-02-02",
+  "2027-02-03",
+  "2027-02-04",
+  "2027-02-05",
+  "2027-02-08",
+  "2027-02-09",
+  "2027-02-10",
+  "2027-03-01",
+  "2027-04-05",
+  "2027-04-06",
+  "2027-04-30",
+  "2027-06-09",
+  "2027-09-15",
+  "2027-09-28",
+  "2027-10-11",
+  "2027-10-25",
+  "2027-12-24",
+  "2027-12-31"
+ ],
+ "corroborating_source": "https://www.tpex.org.tw/storage/eb_data/11509/11503027221.html",
+ "coverage_end": "2027-12-31",
+ "coverage_start": "2026-08-01",
+ "exceptional_closures": [
+  {
+   "announced_on": "2026-10-22",
+   "date": "2026-10-23",
+   "reason": "薔琵颱風：集中交易市場全日休市",
+   "source": "https://investoredu.twse.com.tw/FileSystem/FileUpload/c91c7dff-afb0-42cc-9949-9f072bece31d.pdf"
+  }
+ ],
+ "note": "TWSE 例行休市表。每次更新由證交所 holidaySchedule 自動延伸次年度、由 FMTQIK 當月成交日補入臨時休市；不以缺快照推定休市。未涵蓋的年度降級為觀測日。",
+ "open_dates": [],
+ "schedule_api": "https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule",
+ "schema_version": 1,
+ "source": "https://wwwc.twse.com.tw/zh/trading/holiday.html",
+ "verified_on": "2026-12-24"
 }

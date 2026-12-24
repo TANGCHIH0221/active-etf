@@ -54,9 +54,22 @@ def parse_tpex_json(rows):
 
 class QuoteMap(dict):
     """Backward-compatible price mapping with explicit per-security provenance."""
-    def __init__(self, values=None, dates=None):
+    def __init__(self, values=None, dates=None, names=None):
         super().__init__(values or {})
         self.dates = dates or {}
+        self.names = names or {}
+
+
+def twse_names(text):
+    """證交所官方簡稱 {code: name}。尾端 * 是「面額非 10 元」的註記,不屬於名稱。"""
+    return {r[1].strip(): r[2].strip().rstrip("*") for r in csv.reader(io.StringIO(text))
+            if len(r) >= 11 and r[0].isdigit() and len(r[0]) == 7 and r[2].strip()}
+
+
+def tpex_names(rows):
+    """櫃買中心官方簡稱 {code: name}。"""
+    return {(r.get("SecuritiesCompanyCode") or "").strip(): (r.get("CompanyName") or "").strip().rstrip("*")
+            for r in rows if (r.get("CompanyName") or "").strip()}
 
 
 def merge_quotes(twse, tpex, failed):
@@ -87,15 +100,21 @@ def fetch_all():
     不該有一票否決權。
     """
     twse = tpex = None
-    failed = []
+    failed, names = [], {}
     try:
-        twse = parse_twse_csv(get(TWSE_STOCK_DAY).text)
+        text = get(TWSE_STOCK_DAY).text
+        twse = parse_twse_csv(text)
+        names.update(twse_names(text))
     except (AdapterError, ValueError) as e:
         failed.append("TWSE")
         print("  ⚠️ TWSE 報價抓取失敗(折溢價與市值將留白):{}".format(str(e)[:120]), flush=True)
     try:
-        tpex = parse_tpex_json(get(TPEX_QUOTES).json())
+        rows = get(TPEX_QUOTES).json()
+        tpex = parse_tpex_json(rows)
+        names.update({c: n for c, n in tpex_names(rows).items() if c not in names})
     except (AdapterError, ValueError) as e:
         failed.append("TPEx")
         print("  ⚠️ TPEx 報價抓取失敗(上櫃個股市值將留白):{}".format(str(e)[:120]), flush=True)
-    return merge_quotes(twse, tpex, failed)
+    date_iso, merged, failed = merge_quotes(twse, tpex, failed)
+    merged.names = names
+    return date_iso, merged, failed

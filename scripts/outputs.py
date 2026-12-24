@@ -3,7 +3,7 @@
 active.json(下游 API)。所有檔案內容確定性——不含執行時間戳,同輸入同 bytes。
 """
 import json
-from trading_calendar import adjacent
+from trading_calendar import adjacent, sessions
 from pathlib import Path
 
 
@@ -81,9 +81,10 @@ def load_latest_snapshot(history_dir):
     return {'date': watermark, 'etfs': etfs}
 
 
-def load_baselines(history_dir, results):
+def load_baselines(history_dir, results, extra_docs=()):
+    """extra_docs: 本次補回、尚未落盤的 [(path, doc)],同樣可當比較基準。"""
     etfs = {}
-    for path, doc in iter_snapshots(history_dir):
+    for path, doc in iter_snapshots(history_dir) + list(extra_docs):
         for code, entry in doc.get('etfs', {}).items():
             day = entry.get('data_date') or ''
             current = results.get(code, {}).get('data_date') or ''
@@ -105,7 +106,9 @@ def snapshot_destination(history_dir, doc):
     root = Path(history_dir)
     existing = [d for _, d in iter_snapshots(root) if d.get('date') == doc['date']]
     plain = {k: v for k, v in doc.items() if k != 'revision'}
-    if existing and {k: v for k, v in existing[-1].items() if k != 'revision'} == plain:
+    # 補缺口的 revision 只含部分 ETF,不能拿來判斷「整批有沒有變」。
+    full = [d for d in existing if d.get('kind') != 'backfill']
+    if full and {k: v for k, v in full[-1].items() if k != 'revision'} == plain:
         return None
     if not existing:
         return root / (doc['date'] + '.json')
@@ -224,6 +227,20 @@ def load_fingerprint(last_counts_path):
     return json.loads(p.read_text()).get("fingerprint")
 
 
+def focus_date(etf_results, minimum=0.8):
+    """共識與異動排行的基準日:最新一個「多數 ETF 已公布」的持股日。
+
+    盤後各投信公布有先後,若直接用最新批次日,最早公布的三五檔會獨佔整個榜。
+    取不到過半樣本的日子時退回檔數最多的那天。"""
+    days = [r.get('data_date') for r in etf_results.values()
+            if r.get('status') == 'ok' and r.get('data_date')]
+    if not days:
+        return None
+    count = {d: days.count(d) for d in days}
+    enough = [d for d, n in count.items() if n >= minimum * len(days)]
+    return max(enough) if enough else max(count, key=lambda d: (count[d], d))
+
+
 def build_perf_stats(doc, date, etf_results, quotes):
     # Each successful ETF replaces its own actual period end, never a global batch date.
     authoritative = {(etf, r.get('data_date') or date) for etf, r in etf_results.items()
@@ -237,6 +254,9 @@ def build_perf_stats(doc, date, etf_results, quotes):
             legacy.append(e)
         else:
             verified.append(e)
+    # 行情比持股先換日時,重跑會拿不到事件日收盤價;已記錄過的不可被洗成空值。
+    known = {(e.get('etf'), e.get('date'), e.get('code')): (e['close'], e.get('quote_date'))
+             for e in verified if e.get('close') is not None}
     kept = [e for e in verified
             if (e.get('etf'), e.get('date')) not in authoritative]
     for etf, r in sorted(etf_results.items()):
@@ -245,9 +265,11 @@ def build_perf_stats(doc, date, etf_results, quotes):
         for ev in r.get('events') or []:
             day = ev.get('to_date') or date
             qd = getattr(quotes, 'dates', {}).get(ev['code'], date if not hasattr(quotes, 'dates') else None)
+            close = quotes.get(ev['code']) if qd == day else None
+            if close is None and (etf, day, ev['code']) in known:
+                close, qd = known[(etf, day, ev['code'])]
             kept.append({**ev, 'date': day, 'etf': etf,
-                         'quote_date': qd, 'observed_date': date,
-                         'close': quotes.get(ev['code']) if qd == day else None})
+                         'quote_date': qd, 'observed_date': date, 'close': close})
     kept.sort(key=lambda e: (e.get('date') or '', e.get('etf') or '',
                              e.get('code') or '', e.get('type') or ''))
     return {**doc, 'schema_version': 3, 'events': kept, 'legacy_events': legacy,
@@ -262,10 +284,28 @@ def append_events(perf_stats_path, date, etf_results, quotes):
     return updated
 
 
+# 落後超過這麼多個交易日就視為停更:持股仍留在該檔卡片供查閱,但不再計入
+# 個股合計與持有檔數——拿兩週前的部位當「目前持有」會誤導。
+SUSPEND_AFTER = 5
+
+
+def lag_sessions(data_date, date):
+    """資料日落後批次日幾個交易日;無法判定(日曆未涵蓋)回 None。"""
+    if not data_date or not date or data_date > date:
+        return None
+    days = sessions(data_date, date)
+    return len(days) - 1 if days else None
+
+
 def build_active_json(date, registry, etf_results, fundamentals, crosslinks=None,
-                      quotes=None):
-    """下游 API 主檔。schema 見 README。"""
+                      quotes=None, names=None, previous=None):
+    """下游 API 主檔。schema 見 README。
+
+    names: 官方股票簡稱。各投信對同一檔股票寫法不同(台積電/台灣積體電路製造),
+    對外一律用官方簡稱,搜尋與彙整才一致;原始快照保留投信原文。"""
     crosslinks = crosslinks or {}
+    names = names or {}
+    focus = focus_date(etf_results) or date
     quotes = quotes or {}
     etfs, stocks, cons_inc, cons_dec = {}, {}, {}, {}
     for code, reg in sorted(registry.items()):
@@ -283,10 +323,19 @@ def build_active_json(date, registry, etf_results, fundamentals, crosslinks=None
             # 折溢價只在 NAV 日 == 收盤價日時才有值;不一致時 premium_note 說明原因
             "nav_date": f.get("nav_date"), "quote_date": f.get("quote_date"),
             "premium_note": f.get("premium_note"),
-            "holdings": holdings_to_json((r or {}).get("holdings") or []),
-            "events": (r or {}).get("events") or [],
+            "premium_date": f.get("premium_date"),
+            "holdings": [{**h, "name": names.get(h["code"], h["name"])} for h in
+                         holdings_to_json((r or {}).get("holdings") or [])],
+            "events": [{**ev, "name": names.get(ev["code"], ev["name"])} for ev in
+                       (r or {}).get("events") or []],
         }
+        lag = lag_sessions(entry["data_date"], date)
+        entry["lag_sessions"] = lag
+        entry["suspended"] = bool(entry["status"] == "stale" and lag is not None
+                                  and lag > SUSPEND_AFTER)
         etfs[code] = entry
+        if entry["suspended"]:
+            continue
         for h in entry["holdings"]:
             s = stocks.setdefault(h["code"], {
                 "name": h["name"], "total_weight": 0.0, "total_shares": 0,
@@ -308,7 +357,7 @@ def build_active_json(date, registry, etf_results, fundamentals, crosslinks=None
             # 累加成該股的「主動調整估算股數」。用校正後的 adjusted_shares_delta,
             # 不用原始 shares_delta——後者含申購贖回造成的等比例增減,大額申購日
             # 會與事件方向相反(INCREASE 卻是負張數)。沒有校正值時退回原始值。
-            if (ev.get("to_date") or entry.get("data_date") or date) != date:
+            if (ev.get("to_date") or entry.get("data_date") or date) != focus:
                 continue
             if ev.get("from_date") and not adjacent(ev["from_date"], ev.get("to_date") or date):
                 continue
@@ -328,8 +377,18 @@ def build_active_json(date, registry, etf_results, fundamentals, crosslinks=None
                                                      "shares_delta": 0})
                 c["etfs"].append(code)
                 c["shares_delta"] += delta
+    old_stocks = (previous or {}).get("stocks") or {}
+    same_focus = (previous or {}).get("focus_date") == focus
     for scode, s_ in stocks.items():
         px = quotes.get(scode)
+        # 基準日收盤價:行情已換日時沿用上一版留下的同日價格,不拿隔日價格充數
+        old = old_stocks.get(scode) or {}
+        if getattr(quotes, "dates", {}).get(scode, date) == focus:
+            s_["focus_close"] = px
+        elif old.get("quote_date") == focus:
+            s_["focus_close"] = old.get("close")
+        else:
+            s_["focus_close"] = old.get("focus_close") if same_focus else None
         s_["close"] = px
         s_["quote_date"] = getattr(quotes, "dates", {}).get(scode)
         s_["total_value"] = round(s_["total_shares"] * px) if px and (not hasattr(quotes, "dates") or quotes.dates.get(scode)) else None
@@ -340,7 +399,7 @@ def build_active_json(date, registry, etf_results, fundamentals, crosslinks=None
         "decrease": [{"code": c[0], "from_date": c[1], "to_date": c[2], **v} for c, v in sorted(cons_dec.items(), key=lambda x: str(x[0]))
                      if len(v["etfs"]) >= 2],
     }
-    return {"updated": date, "etfs": etfs, "stocks": stocks,
+    return {"updated": date, "focus_date": focus, "etfs": etfs, "stocks": stocks,
             "consensus": consensus, "crosslinks": crosslinks}
 
 

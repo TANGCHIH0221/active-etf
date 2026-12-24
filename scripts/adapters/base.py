@@ -23,9 +23,11 @@
     兆豐        查詢日期之後那個日期        基準日(查詢日期本身是公告生效日)
     第一金      sdate                     基準日
     聯博        holdings asOfDate         基準日(先取 basket.asOfDate 再帶入查詢)
-    摩根        sheet 標題 (YYYY-MM-DD)    公告日;無獨立基準日欄位,已知比基準日新
+    摩根        sheet 標題 (YYYY-MM-DD)    基準日(2026-12-24 查證:金額÷股數 == 當日收盤價)
+                                          但 m12_pcf 的日期是公告日 T+1,淨值要用次一交易日去查
     台新        NAV_DATE                  基準日(PUB_DATE 是公告生效日 T+1,勿用)
     玉山        CNavDt                    基準日(CPcfdate 是公告生效日 T+1,勿用)
+    施羅德      netAssets 的 asOfDate      基準日(標題的「公告日」是 T+1,勿用)
 
 meta 為該檔基本面 dict(缺漏欄位給 None,不影響主流程):
     scale        基金淨資產(元)
@@ -35,11 +37,14 @@ meta 為該檔基本面 dict(缺漏欄位給 None,不影響主流程):
 基本面一律取自各投信 PCF 原始回應——那是官方公告值,且與持股同一份資料,
 不另外去第三方湊。
 """
+import datetime
 import math
 import time
 from dataclasses import dataclass
 
 import requests
+
+from trading_calendar import next_session, recent_sessions
 
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
@@ -89,7 +94,13 @@ def _request(method, url, **kw):
             return r
         except requests.RequestException as e:
             last = e
-            time.sleep(2 * (attempt + 1))
+            # 4xx 是對方明確拒絕或查無此檔,重試不會變好,還會被當成攻擊流量;
+            # 只有逾時(408)與限流(429)值得再試。
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            if code is not None and 400 <= code < 500 and code not in (408, 429):
+                break
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
     raise AdapterError("{} 抓取失敗: {}".format(url, last))
 
 
@@ -118,6 +129,10 @@ def validate_holdings(holdings, etf_code):
         # 空代號通常是把「現金」「合計」那種列當成持股抓進來了
         if not code:
             raise AdapterError("{}: 出現空的持股代號(誤抓合計/現金列?)".format(etf_code))
+        # 代號來自外部網站,會進到頁面;海外代號含空白與斜線(如 'BA/ LN'),
+        # 所以只擋 HTML 特殊字元與控制字元,不用固定格式。
+        if any(ch in "<>&\"'`" or ord(ch) < 32 for ch in code):
+            raise AdapterError("{}: 持股代號含不允許字元 {!r}".format(etf_code, code))
         # 重複代號兩邊結論會不一致:diffengine 用 dict 會覆蓋(少算),
         # 反查卻會累加(多算)。同一份資料算出兩種答案,寧可當場擋下。
         if code in seen:
@@ -171,5 +186,25 @@ def roc_date(dt):
     return "{}/{:02d}/{:02d}".format(dt.year - 1911, dt.month, dt.day)
 
 
+def taipei_today():
+    """台北日期。GitHub runner 的系統時區是 UTC,直接用 date.today() 在台灣
+    00:00-08:00 會少一天——2026-12-24 凌晨那班就因此拿不到野村/安聯的 12-23 持股。"""
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    return datetime.datetime.now(tz).date()
+
+
+def probe_days(n=8, today=None):
+    """逐日查詢用的日期序列:次一交易日 → 今天 → 往回,共 n 個(皆為交易日)。
+
+    以「公告日」查詢的投信(野村/安聯),最新一份 PCF 掛在次一交易日底下,
+    所以必須從次一交易日開始試,不能從今天開始。"""
+    today = today or taipei_today()
+    return [next_session(today)] + recent_sessions(today, n - 1)
+
+
 # adapter 註冊表:模組 import 時自行填入
 ADAPTERS = {}
+
+# 可指定歷史持股日的 adapter:fetch_on(etf, 'YYYY-MM-DD') → (data_date, holdings, meta)
+# 或三個 None(該日查無資料)。供 backfill 補缺口;不支援歷史查詢的投信不註冊。
+DATED = {}

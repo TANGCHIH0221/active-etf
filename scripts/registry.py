@@ -16,7 +16,7 @@ CODE_RE = re.compile(r"^00\d{3}A$")
 
 # 名稱含這些關鍵字視為海外型,排除於追蹤(registry 可手動覆寫 market)。
 # "ARK":00983A 主動中信ARK創新名稱無地區字樣但實持美股(2026-08-05 實查)。
-FOREIGN_KEYWORDS = ("美國", "全球", "日本", "越南", "世界", "印度", "ARK")
+FOREIGN_KEYWORDS = ("美國", "全球", "日本", "越南", "世界", "印度", "歐洲", "亞洲", "ARK")
 
 # ETF 名稱一律「主動<投信><系列名>」,以投信名前綴對照 adapter 模組名
 ISSUER_ADAPTERS = [
@@ -37,13 +37,14 @@ ISSUER_ADAPTERS = [
     ("永豐", "sinopac"),
     ("兆豐", "megafunds"),
     ("玉山", "esun"),
+    ("施羅德", "schroders"),
 ]
 
 # 第一階段已實作的 adapter(其餘投信標 unsupported,陸續補)
 IMPLEMENTED_ADAPTERS = {"president", "fuhhwa", "fubon", "capital", "ctbc",
                         "nomura", "allianz", "kgi", "taishin",
                         "sinopac", "cathay", "megafunds",
-                        "firstsec", "ab", "jpmorgan", "esun"}
+                        "firstsec", "ab", "jpmorgan", "esun", "schroders"}
 
 
 def _classify(name):
@@ -85,6 +86,28 @@ def reclassify_by_holdings(path, reg, results):
     # 此時寫檔會讓 registry.json 比 active.json/index.html 早一步變更,
     # 一旦後續步驟失敗就留下不一致的狀態。改判結果只反映在傳入的 reg 物件。
     return weights
+
+
+def official_markets(rows):
+    """證交所 ETF 基本資料(t187ap47_L)的「基金類型」→ {code: 'tw'|'foreign'}。"""
+    out = {}
+    for r in rows:
+        kind = r.get("基金類型") or ""
+        if "國內成分" in kind:
+            out[(r.get("基金代號") or "").strip()] = "tw"
+        elif "國外成分" in kind:
+            out[(r.get("基金代號") or "").strip()] = "foreign"
+    return out
+
+
+def apply_official_markets(reg, markets):
+    """官方分類優先於名稱猜測;已有實際持股權重(tw_weight)的以持股為準,不動。
+
+    00422A「主動摩根歐洲鑫收」就是名稱關鍵字漏了「歐洲」而被當成台股型。"""
+    for code, market in markets.items():
+        if code in reg and reg[code].get("tw_weight") is None:
+            reg[code]["market"] = market
+    return reg
 
 
 def _issuer_adapter(name):

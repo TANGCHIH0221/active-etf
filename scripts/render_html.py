@@ -65,9 +65,14 @@ h1{margin:0;font-size:1.3rem;letter-spacing:.02em}
 /* 今日無異動時不該用亮色喊「0」——沒事發生就該安靜下來 */
 .kpi.zero .n{color:var(--ink-mute)}
 .kpi.zero::before{background:var(--line)}
-nav{display:flex;gap:.4rem;margin:1rem 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav{display:flex;gap:.4rem;margin:1rem 0;border-bottom:1px solid var(--line);
+  overflow-x:auto;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
 nav button{background:none;border:none;color:var(--ink-dim);padding:.6rem .9rem;
-  font:inherit;font-size:.9rem;cursor:pointer;border-bottom:2px solid transparent}
+  font:inherit;font-size:.9rem;cursor:pointer;border-bottom:2px solid transparent;
+  white-space:nowrap;flex:none}
+@media(max-width:640px){nav{gap:0;justify-content:space-between}
+  nav button{padding:.6rem .35rem;font-size:.84rem}}
 nav button.on{color:var(--ink);border-bottom-color:var(--blue);font-weight:600}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;
   padding:1rem;margin-bottom:1rem}
@@ -92,6 +97,8 @@ tr:hover td{background:rgba(148,163,184,.04)}
 .p-dec{background:rgba(248,113,113,.13);color:var(--down);border:1px solid rgba(248,113,113,.4)}
 .p-dispo{background:rgba(250,178,25,.15);color:var(--amber);border:1px solid rgba(250,178,25,.45)}
 .p-stale{background:rgba(250,178,25,.12);color:var(--amber);border:1px solid rgba(250,178,25,.3)}
+.p-off{background:rgba(154,168,189,.12);color:var(--ink-dim);border:1px solid var(--ink-mute)}
+.etf-card.off{opacity:.72}
 .p-note{background:rgba(57,135,229,.14);color:var(--blue-lt);border:1px solid rgba(57,135,229,.4)}
 .p-gray{background:rgba(154,168,189,.1);color:var(--ink-dim);border:1px solid rgba(154,168,189,.22)}
 .controls{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.85rem}
@@ -102,7 +109,8 @@ input,select{background:var(--panel-2);border:1px solid var(--line);color:var(--
 #evQ{min-width:13rem}
 #lookupQ{min-width:22rem}
 @media(max-width:640px){#evQ,#lookupQ{min-width:100%}}
-input:focus,select:focus{outline:none;border-color:var(--blue)}
+input:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{
+  outline:2px solid var(--amber);outline-offset:2px}
 /* 篩選 chip 是「單選」:點另一個就換過去,再點同一個取消回到全部。
    選取態要一眼看得出來,故未選為描邊、選取為實心底色,並各自帶事件類型的顏色
    (新增/加碼綠、減碼/剔除紅),與異動 pill 同一套視覺語言。 */
@@ -127,6 +135,9 @@ input:focus,select:focus{outline:none;border-color:var(--blue)}
   padding:.22rem .6rem;font-size:.73rem;color:var(--ink-mute)}
 .hb b{color:var(--ink-dim);font-weight:700;margin-left:.15rem}
 .hb.ok b{color:var(--up)}
+.health-more{margin-top:.35rem}
+.health-more summary{margin-top:0;font-size:.74rem;color:var(--ink-mute)}
+.health-more .note{margin:.3rem 0 0}
 .hb.warn{border-color:rgba(250,178,25,.4)}.hb.warn b{color:var(--amber)}
 /* 排行名次:併在個股欄前面,不另闢一欄 */
 .rank{display:inline-block;min-width:1.6rem;color:var(--ink-mute);font-size:.76rem}
@@ -232,9 +243,9 @@ const notes = DATA.crosslinks.notes || {};
 function stockCell(code, name) {
   // name 來自投信網站爬回來的資料,不是使用者輸入,但仍是外部字串——
   // 一律 esc() 再塞進 innerHTML,不要賭它永遠乾淨。
-  let h = '<span class="mono">' + code + '</span> ' + esc(name || '');
+  let h = '<span class="mono">' + esc(code) + '</span> ' + esc(name || '');
   if (dispoSet.has(code)) h += ' <span class="pill p-dispo"><span class="g">!</span>處置</span>';
-  if (notes[code]) h += ' <a href="' + notes[code] + '" target="_blank" title="研究筆記"'
+  if (notes[code]) h += ' <a href="' + esc(notes[code]) + '" target="_blank" rel="noopener" title="研究筆記"'
     + ' class="pill p-note" style="text-decoration:none"><span class="g">◆</span>筆記</a>';
   return h;
 }
@@ -251,7 +262,7 @@ let filterType = 'INCREASE', filterEtf = '', filterQ = '';
 // 這不是實際成交金額:它只統計通過門檻的事件,且以收盤價估算,不是成交價。
 function netAmount(code, sharesDelta) {
   const stock = DATA.stocks[code] || {};
-  const px = stock.quote_date === DATA.updated ? stock.close : null;
+  const px = stock.focus_close;
   return (sharesDelta != null && px) ? sharesDelta * px : null;
 }
 
@@ -285,7 +296,7 @@ function dailyFlows() {
   const m = {};
   for (const [etf, e] of Object.entries(DATA.etfs))
     for (const ev of e.events || []) {
-      if (!ev.daily_comparable || ev.to_date !== DATA.updated || ev.adjusted_shares_delta == null) continue;
+      if (!ev.daily_comparable || ev.to_date !== DATA.focus_date || ev.adjusted_shares_delta == null) continue;
       const f = m[ev.code] || (m[ev.code] =
         {code: ev.code, name: ev.name, shares_delta: 0, etfs: []});
       // 與 outputs 一致:優先用校正後的主動調整估算
@@ -298,7 +309,8 @@ function dailyFlows() {
 
 function renderFlowTable(rows, dir) {
   if (!rows.length)
-    return '<div class="empty">今日沒有' + (dir === 'up' ? '淨買超' : '淨賣超') + '的標的</div>';
+    return '<div class="empty">' + esc(DATA.focus_date) + ' 沒有通過門檻的淨' +
+      (dir === 'up' ? '增加' : '減少') + '標的</div>';
   return '<div class="scroll rt"><table><thead><tr><th>個股</th>' +
     '<th class="num">張數</th><th class="num">金額</th><th class="num">檔數</th>' +
     '</tr></thead><tbody>' +
@@ -320,7 +332,7 @@ function paintFlows() {
 /* ---------- 經理人共識榜 ---------- */
 function renderConsensusTable(rows, dir) {
   if (!rows.length)
-    return '<div class="empty">今日沒有 2 檔以上 ETF 同步' +
+    return '<div class="empty">' + esc(DATA.focus_date) + ' 沒有 2 檔以上 ETF 同步' +
       (dir === 'up' ? '加碼' : '減碼') + '的標的</div>';
   return '<div class="scroll rt"><table><thead><tr><th>個股</th>' +
     '<th class="num">檔數</th><th class="num">張數</th><th class="num">金額</th>' +
@@ -330,7 +342,7 @@ function renderConsensusTable(rows, dir) {
       '<td data-l="檔數" class="num ' + dir + '">' + r.etfs.length + '</td>' +
       lotsAmtCells(r, dir) +
       '<td data-l="ETF" class="etflist" style="white-space:normal">' +
-      r.etfs.map(e => '<span class="mono">' + e + '</span>').join('、') +
+      r.etfs.map(e => '<span class="mono">' + esc(e) + '</span>').join('、') +
       '</td></tr>').join('') + '</tbody></table></div>';
 }
 
@@ -385,8 +397,9 @@ function etfCard(code, e) {
       (h.weight / max * 100).toFixed(1) + '%;--c:' + seqColor(h.weight, max) + '"></span></span>' +
       '<span class="pc mono">' + h.weight.toFixed(2) + '%</span></div>';
   }).join('');
-  const stale = e.status === 'stale'
-    ? ' <span class="pill p-stale">資料未更新</span>' : '';
+  const stale = e.suspended
+    ? ' <span class="pill p-off">停更 ' + e.lag_sessions + ' 個交易日</span>'
+    : e.status === 'stale' ? ' <span class="pill p-stale">資料未更新</span>' : '';
   const prem = e.premium_pct;
   const full = '<details><summary>完整持股 ' + e.holdings.length + ' 檔</summary>' +
     '<div class="scroll"><table><thead><tr><th>個股</th><th class="num">股數</th>' +
@@ -395,7 +408,9 @@ function etfCard(code, e) {
       '<tr><td>' + stockCell(h.code, h.name) + '</td><td class="num mono">' + fmt(h.shares) +
       '</td><td class="num mono">' + h.weight.toFixed(2) + '%</td></tr>').join('') +
     '</tbody></table></div></details>';
-  return '<div class="etf-card"><h3><span class="mono">' + code + '</span> ' + esc(e.name) + stale + '</h3>' +
+  const offNote = e.suspended
+    ? '<div class="note">以下為 ' + esc(e.data_date) + ' 的舊部位,不計入個股合計、共識與排行。</div>' : '';
+  return '<div class="etf-card' + (e.suspended ? ' off' : '') + '"><h3><span class="mono">' + code + '</span> ' + esc(e.name) + stale + '</h3>' +
     '<div class="sub" style="font-size:.72rem">' + (e.issuer || '') + '投信 · 資料日 ' +
     (e.data_date || '—') + '</div>' +
     '<div class="etf-meta"><span>規模 <b>' + money(e.scale) + '</b></span>' +
@@ -404,14 +419,17 @@ function etfCard(code, e) {
     '<span>折溢價 <b class="' + (prem > 0 ? 'up' : prem < 0 ? 'down' : '') + '"' +
     (e.premium_note ? ' title="' + esc(e.premium_note) + '"' : '') + '>' +
     (prem != null ? (prem > 0 ? '+' : '') + prem.toFixed(2) + '%'
-                  : (e.premium_note ? '—*' : '—')) + '</b></span></div>' +
+                  : (e.premium_note ? '—*' : '—')) + '</b>' +
+    (prem != null && e.premium_date && e.premium_date !== e.quote_date
+      ? ' <small>(' + esc(e.premium_date.slice(5)) + ')</small>' : '') + '</span></div>' + offNote +
     bars + full + '</div>';
 }
 
 function paintTab2() {
   const active = Object.entries(DATA.etfs).filter(([, e]) => e.holdings.length);
   const pending = Object.entries(DATA.etfs).filter(([, e]) => !e.holdings.length);
-  active.sort((a, b) => (b[1].scale || 0) - (a[1].scale || 0));
+  active.sort((a, b) => (a[1].suspended ? 1 : 0) - (b[1].suspended ? 1 : 0) ||
+    (b[1].scale || 0) - (a[1].scale || 0));
   let h = '<div class="etf-grid">' + active.map(([c, e]) => etfCard(c, e)).join('') + '</div>';
   if (pending.length) {
     // 不能把所有空 holdings 都叫「adapter 待補」:新掛牌但首次抓取失敗、
@@ -437,11 +455,11 @@ function paintTab2() {
 /* ---------- Tab 3:個股反查 ---------- */
 // 被全部 ETF 持有的個股,逐一列出 22 個代號等於沒有資訊——排行前十幾乎都是這樣,
 // 每張卡重複同一串代號、佔掉五行。這種情況改講「全部 N 檔」。
-const TRACKED_N = Object.values(DATA.etfs).filter(e => (e.holdings || []).length).length;
+const TRACKED_N = Object.values(DATA.etfs).filter(e => (e.holdings || []).length && !e.suspended).length;
 function etfListCell(codes) {
   if (TRACKED_N && codes.length === TRACKED_N)
     return '<span style="color:var(--ink-mute)">全部 ' + TRACKED_N + ' 檔</span>';
-  return codes.map(c => '<span class="mono">' + c + '</span>').join('、');
+  return codes.map(c => '<span class="mono">' + esc(c) + '</span>').join('、');
 }
 
 function paintRanking() {
@@ -476,9 +494,9 @@ function lookup(q) {
   const pick = exact.length ? exact : fuzzy;
   // 趨勢資料是另檔非同步載入;還沒載完就先等,免得把「已出清但有歷史」誤報成查無
   const T = window.ETFTrends;
-  if (!pick.length && T && !T.settled && T.ready) {
+  if (!pick.length && T && !T.settled && T.load) {
     $('#lookup').innerHTML = '<div class="note">歷史資料載入中…</div>';
-    T.ready.then(() => lookup(q)); return;
+    T.load().then(() => { if ($('#lookupQ').value.trim() === q) lookup(q); }); return;
   }
   if (!pick.length && window.TREND_DATA && window.TREND_DATA.stocks[q]) {
     window.ETFTrends.openStock(q);
@@ -500,7 +518,7 @@ function lookup(q) {
   const cand = others.length
     ? '<div class="note" style="margin:-.3rem 0 .7rem">其他符合:' +
       others.map(([c, st]) =>
-        '<a href="#" class="cand" data-c="' + c + '"><span class="mono">' + c +
+        '<a href="#" class="cand" data-c="' + esc(c) + '"><span class="mono">' + esc(c) +
         '</span> ' + esc(st.name) + '</a>').join('、') + '</div>'
     : '';
 
@@ -550,14 +568,47 @@ function lookup(q) {
 
 
 /* ---------- 初始化 ---------- */
-function tab(n) {
-  document.querySelectorAll('nav button').forEach((b, i) =>
-    b.classList.toggle('on', i === n));
+// 每個分頁有固定網址(#etfs、#stock=2330…),可直接分享或加書籤。
+const TABS = ['today', 'etfs', 'stock', 'rank'];
+let current = 0;
+function setHash(value) {
+  // file:// 或沙箱環境可能禁止改網址,不影響操作
+  try { history.replaceState(null, '', '#' + value); } catch (e) { /* 忽略 */ }
+}
+function tab(n, silent) {
+  current = n;
+  document.querySelectorAll('nav button').forEach((b, i) => {
+    b.classList.toggle('on', i === n);
+    b.setAttribute('aria-selected', i === n ? 'true' : 'false');
+    b.tabIndex = i === n ? 0 : -1;
+  });
   document.querySelectorAll('section').forEach((s, i) =>
     s.style.display = i === n ? '' : 'none');
+  // 趨勢檔 15 MB(壓縮後約 1 MB),只有真的要看趨勢或排行才下載
+  if (n >= 2 && window.ETFTrends && window.ETFTrends.load) window.ETFTrends.load();
+  if (!silent) setHash(TABS[n]);
 }
-document.querySelectorAll('nav button').forEach((b, i) =>
-  b.onclick = () => tab(i));
+document.querySelectorAll('nav button').forEach((b, i) => {
+  b.onclick = () => tab(i);
+  b.onkeydown = ev => {
+    const step = {ArrowRight: 1, ArrowLeft: -1}[ev.key];
+    if (!step) return;
+    ev.preventDefault();
+    const next = (i + step + TABS.length) % TABS.length;
+    tab(next);
+    document.querySelectorAll('nav button')[next].focus();
+  };
+});
+function route() {
+  const [name, value] = decodeURIComponent((window.location || {}).hash || '').slice(1).split('=');
+  const n = Math.max(0, TABS.indexOf(name));
+  tab(n, true);
+  if (n === 2 && value && window.ETFTrends) {
+    $('#lookupQ').value = value;
+    lookup(value);
+    window.ETFTrends.openStock(value, true);
+  }
+}
 // 單選:點另一個就換過去,再點同一個則取消回到「全部」
 document.querySelectorAll('#typeChips .chip').forEach(c => c.onclick = () => {
   const t = c.dataset.t;
@@ -574,7 +625,7 @@ document.querySelectorAll('#typeChips .chip').forEach(c => c.onclick = () => {
 $('#etfSel').onchange = e => { filterEtf = e.target.value; $('#events').innerHTML = renderEvents(); };
 $('#evQ').oninput = e => { filterQ = e.target.value.trim(); $('#events').innerHTML = renderEvents(); };
 $('#lookupQ').oninput = e => lookup(e.target.value);
-paintTab1(); paintTab2(); paintRanking(); lookup(''); tab(0);
+paintTab1(); paintTab2(); paintRanking(); lookup(''); tab(0, true);
 
 /* 瀏覽計數:Abacus(免註冊、免 API key),與信用卡儀表板同一套做法。
    原本用的 CounterAPI v1 已於 2026/07 停用(回 410),故遷移過來。
@@ -605,17 +656,6 @@ paintTab1(); paintTab2(); paintRanking(); lookup(''); tab(0);
 """
 
 
-def _days_between(older, newer):
-    """兩個 YYYY-MM-DD 相差幾天;無法解析或非落後回 0。"""
-    import datetime
-    try:
-        a = datetime.date.fromisoformat(older)
-        b = datetime.date.fromisoformat(newer)
-    except (TypeError, ValueError):
-        return 0
-    return max((b - a).days, 0)
-
-
 def build_id_of(active):
     """由 active.json 內容算出的確定性 build_id。
 
@@ -635,7 +675,7 @@ def build_id_of(active):
 def render(active, registry):
     date = active["updated"]
     etfs = active["etfs"]
-    tracked = {c: e for c, e in etfs.items() if e["holdings"]}
+    tracked = {c: e for c, e in etfs.items() if e["holdings"] and not e.get("suspended")}
     n_events = sum(len(e["events"]) for e in etfs.values())
     n_cons = len(active["consensus"]["increase"]) + len(active["consensus"]["decrease"])
     stale = [c for c, e in etfs.items() if e["status"] == "stale"]
@@ -654,48 +694,47 @@ def render(active, registry):
     # status=ok 只代表「抓取成功」,不代表「資料是最新的」——實測常有 5 檔停在
     # 前一交易日卻仍標 ok。使用者有權一眼看出自己在看多新的資料,所以把
     # 「最新持股日、行情日、各狀態檔數、落後哪幾檔」直接放頁首。
-    tracked_dates = [e.get("data_date") for e in etfs.values()
-                     if e.get("status") in ("ok", "stale") and e.get("data_date")]
-    latest = max(tracked_dates) if tracked_dates else date
-    behind = sorted(c for c, e in etfs.items()
-                    if e.get("status") in ("ok", "stale")
-                    and e.get("data_date") and e["data_date"] < latest)
+    #
+    # 投信公布時間有先後,所以「比最新一檔慢一天」不算落後;落後是指比多數 ETF
+    # 的基準日(focus)還舊。停更(suspended)另外列,不與短暫延遲混在一起。
+    focus = active.get("focus_date") or date
+    suspended = sorted(c for c, e in etfs.items() if e.get("suspended"))
+    shown = {c: e for c, e in etfs.items()
+             if e.get("status") in ("ok", "stale") and e.get("data_date")
+             and not e.get("suspended")}
+    on_focus = [c for c, e in shown.items() if e["data_date"] == focus]
+    ahead = sorted(c for c, e in shown.items() if e["data_date"] > focus)
+    behind = sorted(c for c, e in shown.items() if e["data_date"] < focus)
+    stale = sorted(c for c in stale if c in shown and c not in behind)
     quote_dates = {e.get("quote_date") for e in etfs.values() if e.get("quote_date")}
     qd = sorted(quote_dates)[-1] if quote_dates else "—"
-    n_ok = sum(1 for e in etfs.values() if e.get("status") == "ok")
-    n_stale = sum(1 for e in etfs.values() if e.get("status") == "stale")
-    n_unsup = sum(1 for e in etfs.values() if e.get("status") == "unsupported")
-    n_noprem = sum(1 for e in etfs.values() if e.get("premium_note"))
+    unsupported = sorted(c for c, e in etfs.items() if e.get("status") == "unsupported")
+    no_prem = [c for c, e in shown.items() if e.get("premium_note")]
 
-    chips_health = ['<span class="hb">最新持股日 <b>{}</b></span>'.format(latest),
-                    '<span class="hb">行情日 <b>{}</b></span>'.format(qd),
-                    '<span class="hb ok">成功 <b>{}</b></span>'.format(n_ok)]
-    if n_stale:
-        chips_health.append('<span class="hb warn">沿用舊資料 <b>{}</b></span>'.format(n_stale))
-    if behind:
-        chips_health.append('<span class="hb warn">來源落後 <b>{}</b></span>'.format(len(behind)))
-    if n_unsup:
-        chips_health.append('<span class="hb">尚未支援 <b>{}</b></span>'.format(n_unsup))
-    if n_noprem:
-        chips_health.append('<span class="hb warn">折溢價留白 <b>{}</b></span>'.format(n_noprem))
+    def badge(label, value, cls=""):
+        return '<span class="hb{}">{} <b>{}</b></span>'.format(cls, label, value)
 
+    chips_health = [badge("持股日", "{}({} 檔)".format(focus, len(on_focus)), " ok"),
+                    badge("行情日", qd)]
     detail = []
-    if stale:
-        detail.append("沿用舊資料:" + "、".join(
-            "{}(停在 {}{})".format(
-                c, (etfs[c] or {}).get("data_date") or "—",
-                "、落後 {} 天".format(_days_between((etfs[c] or {}).get("data_date"), latest))
-                if _days_between((etfs[c] or {}).get("data_date"), latest) else "")
-            for c in stale))
-    if behind:
-        detail.append("來源落後(抓取成功但投信尚未更新):" + "、".join(
-            "{}({})".format(c, etfs[c].get("data_date")) for c in behind))
-    if n_noprem:
-        detail.append("折溢價留白:NAV 日與行情日不同,不輸出跨日數字")
+    for codes, label, cls, text in (
+            (ahead, "已公布更新", "", "已公布比基準日更新的持股,待多數 ETF 更新後一併切換"),
+            (behind, "落後", " warn", "投信尚未公布或本次抓取失敗,沿用較舊持股"),
+            (stale, "沿用前次", " warn", "本次抓取失敗,沿用同一持股日的前次資料"),
+            (suspended, "停更", " warn", "來源連續多日無法取得,只在「各檔 ETF」保留舊部位,不計入合計與排行"),
+            (unsupported, "尚未支援", "", "還沒有可用的官方資料來源")):
+        if codes:
+            chips_health.append(badge(label, len(codes), cls))
+            detail.append("<b>{}</b>:{}——{}。".format(label, "、".join(
+                "{}({})".format(c, etfs[c]["data_date"][5:]) if etfs[c].get("data_date") else c
+                for c in codes), text))
+    if no_prem:
+        detail.append("<b>折溢價留白</b>:{} 檔的淨值日與行情日不同,不輸出跨日數字。".format(len(no_prem)))
 
     stale_note = ('<div class="health">' + "".join(chips_health) + '</div>'
-                  + ('<div class="note" style="margin-top:.4rem">'
-                     + ";".join(detail) + "。</div>" if detail else ""))
+                  + ('<details class="health-more"><summary>資料狀態說明</summary>'
+                     + "".join('<p class="note">{}</p>'.format(d) for d in detail)
+                     + "</details>" if detail else ""))
 
     return """<!DOCTYPE html>
 <html lang="zh-Hant">
@@ -711,7 +750,7 @@ def render(active, registry):
 <body>
 <header><div class="wrap">
   <h1>台股主動式 ETF 每日追蹤</h1>
-  <div class="sub">經理人持股異動 · 持股比例分佈 · 個股反向查詢 　|　 資料日 <b>{date}</b></div>
+  <div class="sub">經理人持股異動 · 持股比例分佈 · 個股反向查詢 　|　 <span style="white-space:nowrap">持股日 <b>{focus}</b></span></div>
 </div></header>
 
 <div class="wrap">
@@ -723,30 +762,30 @@ def render(active, registry):
   </div>
   {stale_note}
 
-  <nav>
-    <button class="on">今日異動</button>
-    <button>各檔 ETF</button>
-    <button>個股反查／趨勢</button>
-    <button>累積加減碼排行</button>
+  <nav role="tablist" aria-label="儀表板分頁">
+    <button type="button" role="tab" id="tab-0" aria-controls="sec-0" class="on">今日異動</button>
+    <button type="button" role="tab" id="tab-1" aria-controls="sec-1">各檔 ETF</button>
+    <button type="button" role="tab" id="tab-2" aria-controls="sec-2">個股趨勢</button>
+    <button type="button" role="tab" id="tab-3" aria-controls="sec-3">累積排行</button>
   </nav>
 
-  <section>
+  <section role="tabpanel" id="sec-0" aria-labelledby="tab-0">
     <div class="panel">
-      <h2>今日持股變化估值排行<span class="hint">通過門檻的加減碼 × 收盤價估算(非實際成交金額),各取前 10</span></h2>
+      <h2>持股變化估值排行<span class="hint">{focus} 持股 · 通過門檻的加減碼 × 當日收盤價估算(非實際成交金額),各取前 10</span></h2>
       <div class="cols">
         <div><h3 class="colh up">▲ 增加</h3><div id="flowUp"></div></div>
         <div><h3 class="colh down">▼ 減少</h3><div id="flowDown"></div></div>
       </div>
     </div>
     <div class="panel">
-      <h2>經理人共識榜<span class="hint">2 檔以上主動式 ETF 今日同方向調整的標的</span></h2>
+      <h2>經理人共識榜<span class="hint">2 檔以上主動式 ETF 於 {focus} 同方向調整的標的</span></h2>
       <div class="cols">
         <div><h3 class="colh up">▲ 同步加碼</h3><div id="consUp"></div></div>
         <div><h3 class="colh down">▼ 同步減碼</h3><div id="consDown"></div></div>
       </div>
     </div>
     <div class="panel">
-      <h2>今日持股異動明細</h2>
+      <h2>持股異動明細<span class="hint">各檔最新一期,期間見每列日期</span></h2>
       <div class="controls">
         <span id="typeChips">{chips}</span><span class="chip-hint">(點選篩選一種,再點一次看全部)</span>
         <label for="etfSel" class="sr-only">篩選 ETF</label>
@@ -762,11 +801,11 @@ def render(active, registry):
     </div>
   </section>
 
-  <section style="display:none">
+  <section role="tabpanel" id="sec-1" aria-labelledby="tab-1" style="display:none">
     <div id="etfs"></div>
   </section>
 
-  <section style="display:none">
+  <section role="tabpanel" id="sec-2" aria-labelledby="tab-2" style="display:none">
     <div class="panel">
       <h2>個股反向查詢<span class="hint">查某檔股票被哪些主動式 ETF 持有、各佔多少</span></h2>
       <div class="controls"><label for="lookupQ" class="sr-only">輸入股票代號或名稱查詢</label>
@@ -780,7 +819,7 @@ def render(active, registry):
     </div>
   </section>
 
-  <section style="display:none">
+  <section role="tabpanel" id="sec-3" aria-labelledby="tab-3" style="display:none">
     <div class="panel">
       <h2>累積加減碼排行<span class="hint">固定樣本的淨調整估算；點個股看趨勢</span></h2>
       <div class="trend-controls"><label for="trendRankWindow">比較期間</label>
@@ -803,10 +842,11 @@ def render(active, registry):
 <script>const DATA = {data};</script>
 <script>window.TREND_URL = {trend_url};</script>
 <script>{js}</script>
-<script>{trend_js}</script>
+<script>{trend_js}
+route(); window.addEventListener && window.addEventListener("hashchange", route);</script>
 </body>
 </html>
-""".format(date=date, css=CSS, build_id=active.get("build_id") or build_id_of(active), js=JS.replace("__NS__", COUNTER_NS),
+""".format(date=date, focus=focus, css=CSS, build_id=active.get("build_id") or build_id_of(active), js=JS.replace("__NS__", COUNTER_NS),
            trend_css=(ASSETS / "trends_ui.css").read_text(),
            trend_js=(ASSETS / "trends_ui.js").read_text(),
            trend_panel=(ASSETS / "trends_ui.html").read_text(),

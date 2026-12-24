@@ -18,12 +18,14 @@
        → SecuritiesCode(00993A)↔ FundNo(E0002)對照
 - POST /webapi/api/Fund/GetFundTradeInfo
        {"Type":1,"Keyword":"","FundNo":"E0002","Date":"2026-08-06"}
-  Date 須為實際 PCF 公告日,假日/未來日回無資料 → 逐日往回試(最多 7 天)。
+  Date 是 PCF 公告日(= 持股日的次一交易日),與野村相同 → 由次一交易日起往回試。
 """
 import datetime
 
-from .base import (ADAPTERS, AdapterError, Holding, get, post, to_num,
-                   validate_holdings)
+from trading_calendar import next_session
+
+from .base import (ADAPTERS, DATED, AdapterError, Holding, get, post, probe_days,
+                   to_num, validate_holdings)
 
 BASE = "https://etf.allianzgi.com.tw"
 PAGE = BASE + "/list-trade"
@@ -90,29 +92,40 @@ def parse_tradeinfo(d, etf_code):
     return data_date, validate_holdings(holdings, etf_code), meta
 
 
-def fetch_holdings(etf):
+def _fund_no(code):
     global _fund_map
-    code = etf["code"]
     if _fund_map is None:
         type_id = pick_active_type_id(post(FUNDTYPES, json={}, headers=_headers()).json())
         _fund_map = parse_fund_map(
             post(FUNDLIST, json={"TypeId": type_id}, headers=_headers()).json())
     if code not in _fund_map:
         raise AdapterError("allianz: {} 不在基金清單".format(code))
-    fund_no = _fund_map[code]
-    day = datetime.date.today()
-    for back in range(8):
-        q = (day - datetime.timedelta(days=back)).strftime("%Y-%m-%d")
-        r = post(TRADEINFO, headers=_headers(),
-                 json={"Type": 1, "Keyword": "", "FundNo": fund_no, "Date": q})
-        try:
-            d = r.json()
-        except ValueError:
-            raise AdapterError("allianz: {} 回非 JSON(改版?)".format(code))
-        data_date, holdings, meta = parse_tradeinfo(d, code)
-        if holdings:
-            return data_date, holdings, meta
-    raise AdapterError("allianz: {} 連續 8 日無持股資料".format(code))
+    return _fund_map[code]
+
+
+def _query(code, day):
+    """以公告日查詢;查無資料回三個 None。"""
+    r = post(TRADEINFO, headers=_headers(),
+             json={"Type": 1, "Keyword": "", "FundNo": _fund_no(code),
+                   "Date": day.isoformat()})
+    try:
+        d = r.json()
+    except ValueError:
+        raise AdapterError("allianz: {} 回非 JSON(改版?)".format(code))
+    return parse_tradeinfo(d, code)
+
+
+def fetch_holdings(etf):
+    for day in probe_days():
+        found = _query(etf["code"], day)
+        if found[1]:
+            return found
+    raise AdapterError("allianz: {} 連續 8 個交易日無持股資料".format(etf["code"]))
+
+
+def fetch_on(etf, date):
+    return _query(etf["code"], next_session(datetime.date.fromisoformat(date)))
 
 
 ADAPTERS["allianz"] = fetch_holdings
+DATED["allianz"] = fetch_on

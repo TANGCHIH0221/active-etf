@@ -210,6 +210,7 @@ class PipelineRegressionTests(unittest.TestCase):
                                 'PERF_STATS':p/'perf.json','ACTIVE_JSON':p/'active.json','INDEX_HTML':p/'index.html'}.items():
                         stack.enter_context(patch.object(ud,k,v))
                     stack.enter_context(patch.object(ud,'fetch_registry',return_value=reg))
+                    stack.enter_context(patch.object(ud,'refresh_calendar',return_value=ud.trading_calendar.load_calendar()))
                     stack.enter_context(patch.object(ud,'fetch_all_holdings',return_value={'A':result(fetched_day,2000)}))
                     stack.enter_context(patch.object(ud.quotes_mod,'fetch_all',return_value=('2026-10-02',{'A':11,'2330':100},[])))
                     stack.enter_context(patch.object(ud.crosslinks_mod,'fetch_crosslinks',return_value={'dispo':[],'notes':{}}))

@@ -33,6 +33,11 @@ class FubonTests(unittest.TestCase):
         self.assertEqual(meta["holders"], 171105.0)
         self.assertEqual(meta["units"], 3749745000.0)
 
+    def test_nav_comes_from_the_holdings_page(self):
+        meta = fubon.parse_assets_meta((FIX / "assets_00405A.html").read_text())
+        self.assertEqual((meta["scale"], meta["units"], meta["nav_per_unit"]),
+                         (30372771968.0, 3749745000.0, 8.10))
+
     def test_registered(self):
         self.assertIn("fubon", ADAPTERS)
 

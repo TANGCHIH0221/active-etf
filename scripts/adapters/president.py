@@ -8,7 +8,8 @@
 - POST https://www.ezmoney.com.tw/ETF/Transaction/GetPCF
     body JSON {fundCode, date(民國 '115/08/05'), specificDate}
     date 給未來日 + specificDate=false → 回最新一份 PCF。
-    specificDate=true + 過去營業日 → 可查歷史(回填選項,本 adapter 未用)。
+    specificDate=true + 過去營業日 → 可查歷史;date 是公告日 = 持股日的次一交易日
+    (12/14 → 12/11 持股,2026-12-24 實測),供補缺口使用。
 - 回應 asset[] 中 AssetCode=='ST' 之 Details 為持股(DetailCode/DetailName/
   Share/NavRate);pcf[0].TranDate 為持股資料日(兩種 .NET 日期格式都可能出現)。
 """
@@ -17,8 +18,10 @@ import html
 import json
 import re
 
-from .base import (ADAPTERS, AdapterError, Holding, get, post,
-                   parse_dotnet_date, roc_date, to_num, validate_holdings)
+from trading_calendar import next_session
+
+from .base import (ADAPTERS, DATED, AdapterError, Holding, get, post,
+                   parse_dotnet_date, roc_date, taipei_today, to_num, validate_holdings)
 
 PCF_PAGE = "https://www.ezmoney.com.tw/ETF/Transaction/PCF"
 GETPCF = "https://www.ezmoney.com.tw/ETF/Transaction/GetPCF"
@@ -61,16 +64,14 @@ def parse_pcf(d, etf_code):
     return data_date, validate_holdings(holdings, etf_code), parse_meta(d)
 
 
-def fetch_holdings(etf):
+def _query(code, day, specific):
     global _fund_map
-    code = etf["code"]
     if _fund_map is None:
         _fund_map = parse_fund_map(get(PCF_PAGE).text)  # 同時建立 session cookie
     if code not in _fund_map:
         raise AdapterError("president: {} 不在 fundList".format(code))
-    query_date = roc_date(datetime.date.today() + datetime.timedelta(days=3))
-    r = post(GETPCF, json={"fundCode": _fund_map[code], "date": query_date,
-                           "specificDate": False},
+    r = post(GETPCF, json={"fundCode": _fund_map[code], "date": roc_date(day),
+                           "specificDate": specific},
              headers={"Referer": PCF_PAGE})
     try:
         d = r.json()
@@ -79,4 +80,13 @@ def fetch_holdings(etf):
     return parse_pcf(d, code)
 
 
+def fetch_holdings(etf):
+    return _query(etf["code"], taipei_today() + datetime.timedelta(days=3), False)
+
+
+def fetch_on(etf, date):
+    return _query(etf["code"], next_session(datetime.date.fromisoformat(date)), True)
+
+
 ADAPTERS["president"] = fetch_holdings
+DATED["president"] = fetch_on
