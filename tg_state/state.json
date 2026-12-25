@@ -304,7 +304,8 @@
   },
   "last_advance_session": "2026-12-24",
   "last_advance_utc": "2026-12-24T18:09:34+00:00",
-  "last_run_tpe": "2026-12-26 02:10:55",
-  "last_run_utc": "2026-12-25T18:10:55+00:00",
+  "last_run_tpe": "2026-12-26 07:39:10",
+  "last_run_utc": "2026-12-25T23:39:11+00:00",
+  "stale_alert_for": "2026-12-25",
   "version": 1
 }
