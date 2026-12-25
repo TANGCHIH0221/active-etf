@@ -1,5 +1,5 @@
 {
- "build_id": "9c373a44d554",
+ "build_id": "4a8fe0ba9e00",
  "consensus": {
   "decrease": [
    {
@@ -87,7 +87,6 @@
  },
  "crosslinks": {
   "dispo": [
-   "1795",
    "3259",
    "3564",
    "4198",
@@ -1548,7 +1547,7 @@
    "premium_pct": 0.0,
    "quote_date": "2026-12-24",
    "scale": 16726862815.0,
-   "status": "stale",
+   "status": "ok",
    "suspended": false
   },
   "00406A": {
@@ -2612,15 +2611,15 @@
      "weight": 1.27
     },
     {
-     "code": "3081",
-     "name": "聯亞",
-     "shares": 10000,
-     "weight": 1.16
-    },
-    {
      "code": "6285",
      "name": "啟碁",
      "shares": 46000,
+     "weight": 1.16
+    },
+    {
+     "code": "3081",
+     "name": "聯亞",
+     "shares": 10000,
      "weight": 1.16
     },
     {
@@ -7213,15 +7212,15 @@
      "weight": 0.99
     },
     {
-     "code": "3008",
-     "name": "大立光",
-     "shares": 6000,
-     "weight": 0.96
-    },
-    {
      "code": "3081",
      "name": "聯亞",
      "shares": 18000,
+     "weight": 0.96
+    },
+    {
+     "code": "3008",
+     "name": "大立光",
+     "shares": 6000,
      "weight": 0.96
     },
     {
@@ -7243,15 +7242,15 @@
      "weight": 0.48
     },
     {
-     "code": "6691",
-     "name": "洋基工程",
-     "shares": 15000,
-     "weight": 0.36
-    },
-    {
      "code": "3264",
      "name": "欣銓",
      "shares": 60000,
+     "weight": 0.36
+    },
+    {
+     "code": "6691",
+     "name": "洋基工程",
+     "shares": 15000,
      "weight": 0.36
     },
     {
@@ -16864,6 +16863,6 @@
    "total_weight": 0.57
   }
  },
- "trend_build_id": "91cd3bf747685fde",
+ "trend_build_id": "0ee2eae14a606e9f",
  "updated": "2026-12-24"
 }
